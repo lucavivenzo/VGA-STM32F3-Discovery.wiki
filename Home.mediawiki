@@ -1,0 +1,539 @@
+=Output VGA su una sheda STM32F3-Discovery=
+==Obiettivo del progetto==
+
+L’obiettivo di questo elaborato è la progettazione, ed il successivo sviluppo, di un’applicazione basata sulle '''librerie HAL''' e sulle '''librerie STemWin''' offerte all’interno del package '''STM32Cube'''. L’idea è quindi quella di interfacciare la scheda a nostra disposizione ('''STM32F3-Discovery / STM32F303VC''') con uno '''schermo VGA''' utilizzando hardware esterno e mostrando a video delle immagini di output.
+
+In questo documento sono presentate preliminarmente alcune considerazioni iniziali sul progetto, successivamente viene analizzato lo standard VGA per concludere infine con la fase di sviluppo e implementazione del progetto.
+
+Il codice del progetto è reperibile su [https://github.com/lucavivenzo/p1Gruppo13/ GitHub].
+
+Un video dell'applicazione di demo è presente su [https://www.youtube.com/watch?v=aGSfR4g1vQc/ YouTube].
+
+==Considerazioni iniziali==
+
+Per l’analisi del problema si è partiti da una valutazione di diversi fattori. In primo luogo,a causa dell’interfacciamento tra la scheda ed un monitor attraverso lo standard VGA, si è andati ad approfondire lo standard per comprenderne il funzionamento, così da determinare come far comunicare il nostro microcontrollore con un monitor.
+Una volta chiarito come collegare la scheda al monitor, ci siamo soffermati su come generare i segnali necessari per la trasmissione VGA. Dall’analisi iniziale del problema non è stato immediatamente chiaro quale tra i dispositivi disponibili sulla scheda STM32F3-Discovery avrebbe fatto al caso nostro per permettere la comunicazione con un monitor.
+Una delle limitazioni più stringenti durante lo sviluppo della nostra applicazione è dovuta alle risorse a nostra disposizione sulla scheda STM32F3-Discovery.
+Vedremo infatti come i limiti dati dalla frequenza di clock e dalla quantità di memoria disponibile hanno condizionato lo sviluppo della nostra applicazione.
+
+Essendo le risorse limitate, ci siamo posti il problema dello spazio di memoria RAM e FLASH. La memoria FLASH per la scheda in questione ammonta a 256KByte, sufficienti per la maggior parte delle applicazioni sviluppabili per Cortex-M e nell’ambito dei sistemi embedded, ma rappresenta comunque un limite ad un progetto di maggiori dimensioni per la conservazione di codice e dati. Dall’altro lato la RAM a nostra disposizione è pari a 48KByte di SRAM, (static ram): era chiaro fin dalle prime considerazioni che sarebbe stata una delle limitazioni più importanti per il nostro progetto, dovendo gestire l’invio di dati verso un monitor esterno.
+
+In particolare, la frequenza di clock può essere un ostacolo per l’invio a frequenze adeguate del segnale video, mentre la quantità di memoria limitata non ci consente di raggiungere risoluzioni elevate, anche utilizzando un solo bit per colore.
+
+Infine, ci siamo concentrati sull’analisi delle librerie STemWin per valutare se fossero adatte per lo sviluppo della nostra applicazione.
+
+==Standard VGA==
+
+Lo standard VGA (Video Graphics Array) è stato introdotto dalla IBM come standard di visualizzazione video, diffusissimo negli anni 90 ed ancora oggi utilizzato nell’industria dei PC. Esso è caratterizzato da un interfacciamento attraverso il connettore DB15 e da una risoluzione di 640x480 pixel (ampliata successivamente).
+
+[[File:https://github.com/lucavivenzo/VGA-STM32F3-Discovery/blob/main/img/Gruppo13_VGATiming.png|550px|thumb|right|Timing dei segnali dello standard VGA]]
+[[File:Gruppo13_vgaRegions.png|250px|thumb|right|Regioni di una schermata VGA]]
+[[File:Gruppo13_standardvga.jpg|400px|thumb|right]]
+[[File:Gruppo13_vgaDb15.jpg|170px|thumb|right|Pinout del connettore DB15 maschio]]
+
+Come qualsiasi formato video, il video VGA è un flusso di fotogrammi: ogni fotogramma è costituito da una serie di linee orizzontali e ogni linea è costituita da una serie di pixel. Le linee in ogni frame vengono trasmesse in ordine dall'alto verso il basso e i pixel in ogni riga vengono trasmessi da sinistra a destra. Lo standard prevede dei segnali di sincronizzazione orizzontale e verticale che vengono utilizzati per definire le estremità di ogni linea e frame.
+
+Ogni riga di video, come si vede dalla figura a lato, è suddivisa in diverse regioni:
+* '''Sync''': in cui viene mandato un impulso del segnale di sincronizzazione orizzontale;
+* '''Back porch''': una regione di blanking, in cui vengono trasmessi pixel neri;
+* '''Horizontal Display Area''': la regione in cui vengono emessi i valori RGB per ogni pixel della riga;
+* '''Front Porch''': un’ulteriore regione di blanking.
+
+Per la sincronizzazione dell’invio dell’intero fotogramma, ovvero per l’invio di tutte le righe, il timing è simile a quello orizzontale, con l’unica differenza che nella regione di video adesso ci saranno l’insieme delle righe trasmesse e che ovviamente il segnale di sincronizzazione sarà quello verticale.
+
+Con le considerazioni fatte possiamo mostrare la schermata generata dall’insieme dei segnali appena visti. Nelle sezioni colorate di giallo e arancione si ha assenza di segnali video e l’unica area visualizzabile sullo schermo sarà la “Visible area”. È importante tenere in considerazione che i segnali video non devono in alcun modo essere trasmessi durante l’invio dei segnali di sincronizzazione orizzontale o verticale, causa la non visualizzazione del video trasmesso.
+
+Lo standard VGA, come accennato in precedenza, prevede il collegamento attraverso il connettore DB15 che, come specificato dalla sigla, contiene 15 pin. Dall’immagine sottostante possiamo notare la corrispondenza tra i segnali precedentemente discussi con i pin fisici del connettore DB15, abbiamo quindi:
+* i segnali video analogici RGB;
+* i due segnali digitali di sincronizzazione;
+* il ground, che comprende più pin.
+I segnali RGB sono quindi segnali analogici che funzionano con tensione che varia da 0-0,7v (fino ad un massimo di 1v), con l’intensità del colore che varia in base alla tensione specifica del segnale in questo range. Per quanto riguarda i segnali digitali di sincronizzazione H-sync e V-sync essi funzionano con tensioni che variano dai 3,3 ai 5,5V. 
+
+Per la tempificazione dei segnali di sincronizzazione e dei segnali video è necessario attenersi alle risoluzioni e frequenze previste dallo standard e compatibili con i monitor con cui ci si vuole interfacciare. Per comunicare correttamente attraverso un interfacciamento VGA è necessario tenere in considerazione la frequenza dei segnali di sincronizzazione, la loro durata, la frequenza del segnale video (pixel clock) ed il tempo di back porch e front porch.
+
+==Progettazione ed Implementazione==
+===Sincronizzazione con il Monitor===
+
+Il primo aspetto su cui ci siamo concentrati durante lo sviluppo della nostra applicazione è l'interfacciamento tra il microcontrollore e il monitor.
+
+I segnali essenziali da dover mandare tramite VGA per verificare il corretto funzionamento del programma sono i segnali di sincronizzazione HSYNC e VSYNC ed almeno uno dei colori RGB.
+ 
+Per la generazione dei segnali ci siamo ispirati ad un progetto realizzato su una STM32F103T8U6 [1].
+
+La generazione dei segnali di sincronizzazione avviene utilizzando la modalità Output Compare dei timer. Questo tipo di modalità può essere utilizzata sia per controllare un segnale di uscita che per segnalare il trascorrimento di un certo periodo di tempo.
+
+In particolare, è possibile inserire all’interno dei registri CCR (capture/compare register) dei valori di conteggio differenti rispetto a quello presente nell’Auto-Reload Register. Non appena il contenuto del Counter Register e del CCR combaciano, viene assegnato un determinato output ad un PIN selezionato sulla base della configurazione scelta e viene successivamente generata un’ interruzione.
+
+La durata del segnale di sincronizzazione e l’intervallo tra un segnale ed un altro variano a seconda della configurazione che si è scelta per i tempi. In [4] sono riportate le specifiche scelte nel nostro progetto: SVGA 800x600 a 56 Hz con pixel clock pari a 36 MHz, le cui specifiche sono riportate nell’immagine; come vedremo più avanti, la scelta di questi valori e in particolare la scelta del Pixel clock pari a 36 MHz, semplificherà l’invio di pixel tramite SPI.
+
+[[File:Gruppo13_specificheTimingVga.jpg|800px|thumb|center|Specifiche timing VGA per la configurazione scelta]]
+[[File:Gruppo13_diagrammaTimer.jpg|400px|thumb|center|Diagramma timer]]
+
+Dovendo generare due segnali, ci serviamo di due timer separati, TIM1 e TIM2. Essi vengono posti in configurazione master-slave; in questo modo è possibile sincronizzare l’andamento dei due timer: il timer slave non fa altro che contare il numero di righe inviate.
+
+Andiamo ora nel dettaglio a descrivere i parametri più importanti impostati nei due timer.
+
+ /*##-1- Configure the TIM peripheral #######################################*/ 
+  /* Initialize TIM1 peripheral as follow:
+       + Prescaler = 0; 
+       + Period = 2048 ---> 72 MHz * 28.44 µs = 2048 colpi
+       + ClockDivision = 0
+       + Counter direction = Up
+  */
+  TimHandle1.Instance = TIM1;
+  
+  TimHandle1.Init.Period        = 2048;
+  TimHandle1.Init.Prescaler     = uwPrescalerValue;
+  TimHandle1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1; // impostata a 0
+  TimHandle1.Init.CounterMode   = TIM_COUNTERMODE_UP; // modalità di conteggio verso incrementale
+  TimHandle1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;
+  TimHandle1.Init.RepetitionCounter = 0;
+  
+  HAL_TIM_OC_Init(&TimHandle1); // Inizializzazione della modalità OUTPUT COMPARE per il TIM1 
+ 
+ /*##-2- Configure the Output Compare channels #########################################*/ 
+  /* Common configuration for all channels */
+  //Vanno configurati il canale 1 e il canale 2 sia del TIM1 (MASTER) che TIM2 (SLAVE)
+  
+  sConfigTIM.OCMode     = TIM_OCMODE_PWM2; // Con la modalità PWM2 il canale rimane inattivo finchè il valore di CR è inferiore a quello di CCR
+  sConfigTIM.OCPolarity = TIM_OCPOLARITY_LOW; // Polarità bassa
+  
+  /* Set the pulse (delay1)  value for channel 1 */
+  sConfigTIM.Pulse = PULSE1_VALUE; // Si setta il valore del CCR pari a 144 (canale 1: H-SYNC)
+ 
+  sConfigTIM.OCNPolarity = TIM_OCNPOLARITY_LOW; 
+  sConfigTIM.OCIdleState = TIM_OCIDLESTATE_RESET; 
+  sConfigTIM.OCNIdleState = TIM_OCNIDLESTATE_RESET; 
+  
+  
+  HAL_TIM_OC_ConfigChannel(&TimHandle1, &sConfigTIM, TIM_CHANNEL_1); // Configurazione channel 1
+  
+  /* Set the pulse (delay2)  value for channel 2 */
+  
+  sConfigTIM.Pulse = PULSE2_VALUE;  // Si setta il valore del CCR pari a 400 (canale 2: H-SYNC + BACKPORCH)
+  HAL_TIM_OC_ConfigChannel(&TimHandle1, &sConfigTIM, TIM_CHANNEL_2); // Configurazione channel 2
+
+  TimHandle2.Instance = TIM2;
+  
+   /*##-1- Configure the TIM peripheral #######################################*/ 
+  /* Initialize TIM2 peripheral as follow:
+       + Prescaler = 0; 
+       + Period = 625 ---> l'abilitazione arriva dal TIM1 (channel 1), 625 sono le righe da trasmettere
+       + ClockDivision = 0
+       + Counter direction = Up
+  */
+  
+  TimHandle2.Init.Period        = 625;
+  TimHandle2.Init.Prescaler     = 0;
+  TimHandle2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1; // impostata di 0
+  TimHandle2.Init.CounterMode   = TIM_COUNTERMODE_UP; // modalità di conteggio incrementale
+  TimHandle2.Init.RepetitionCounter = 0; 
+  
+  HAL_TIM_OC_Init(&TimHandle2); // Inizializzazione della modalità OUTPUT COMPARE per il TIM2
+  
+  /* La struttura sConfigTIM mantiene ancora le impostazioni precedenti, come ad esempio la
+  modalità PWM2 e la POLARITY_LOW */
+  
+  /* Set the pulse value for channel 2 */
+  sConfigTIM.Pulse = PULSE_TIM2_2; // Si setta il valore del CCR pari a 2, ovvero la durata di V-SYNC in funzione delle righe (canale 2: V-SYNC) 
+    
+  HAL_TIM_OC_ConfigChannel(&TimHandle2, &sConfigTIM, TIM_CHANNEL_2); // Configurazione channel 2
+  
+  // #### CANALE 3 ####
+  
+  sConfigTIM.OCMode = TIM_OCMODE_INACTIVE;
+  sConfigTIM.Pulse = PULSE_TIM2_3; // Si setta il valore del CCR pari a 24 (canale 3: V-SYNC +  BACKPORCH) 
+  
+  HAL_TIM_OC_ConfigChannel(&TimHandle2, &sConfigTIM, TIM_CHANNEL_3); // Configurazione channel 3
+
+All’interno dell’auto-reload register (Period nel codice) del TIM1 va inserito il numero di colpi di clock che permette di raggiungere un periodo di tempo pari all’invio di un’intera riga (28.44 µs) [4]: tale numero è pari a 72 MHz * 28.44 µs = 2048 colpi. Nell’ARR del TIM2 è invece sufficiente andare ad inserire il numero totale di righe contenute in un frame, ossia 625, in quanto l’abilitazione arriva dal TIM1.
+
+Per quanto riguarda la configurazione dell’Output Compare Mode, si è scelta per entrambi i timer la modalità PWM2. In questa modalità il canale rimane inattivo finché il Counter Register resta al di sotto del valore specificato nel CCR. Si noti inoltre che viene selezionata la polarità bassa, così facendo l’output risulta alto quando il canale è inattivo e viceversa.
+
+I valori da specificare nel CCR (indicati come Pulse nel codice) indicano la durata dei segnali di sincronizzazione: per il TIM1, ragionando analogamente a come fatto per l’ARR, si ha 72 MHz * 2 µs = 144 colpi; per il TIM2 va invece inserito il valore 2, ovvero la durata di VSYNC in funzione delle righe (come indicato in [4]).
+
+Infine, va impostata la modalità master per il TIM1 e slave per il TIM2 e vanno attivati i timer.
+
+Di seguito è mostrata la sezione di codice relativa all’attivazione della modalità MASTER del TIM1. La modalità desiderata viene selezionata utilizzando una struttura TIM_MasterConfigTypeDef con il puntatore sMasterConfig, accedendo alla variabile membro MasterSlaveMode della struttura. Successivamente, si attiva per il TIM1 il trigger in output così da triggerare il TIM2 ed infine si richiama la specifica funzione della libreria HAL per applicare le configurazioni impostate, passando come parametri la struttura del TIM1 ed il puntatore alla struttura del Master.
+
+ sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_ENABLE;
+ sMasterConfig.MasterOutputTrigger = TIM_TRGO_UPDATE;
+ HAL_TIMEx_MasterConfigSynchronization(&TimHandle1, &sMasterConfig);
+
+Per impostare la modalità Slave del TIM2 si procede in maniera analoga, ma ovviamente con configurazioni differenti. In questo caso la struttura da configurare non è più quella master, ma quella Slave, quindi la si può modificare attraverso il puntatore sSlaveConfig (che punta ad una struttura TIM_SlaveConfigTypeDef). Viene quindi:
+* impostata la modalità SLAVE GATED MODE
+* attivato il trigger interno in input, così da sfruttare il trigger del TIM1 precedentemente impostato in output 
+* richiamata la funzione della libreria HAL per applicare le configurazioni impostate
+
+ sSlaveConfig.SlaveMode = TIM_SLAVEMODE_GATED;
+ sSlaveConfig.InputTrigger = TIM_TS_ITR0;
+ HAL_TIM_SlaveConfigSynchro(&TimHandle2, &sSlaveConfig);
+
+[[File:Gruppo13_tabellaAF.PNG|400px|thumb|right|Sezione della tabella Alternate Function per il porto A]]
+
+Va inoltre ricordato che, prima della configurazione dei timer, è necessario configurare i pin di uscita degli stessi con la modalità alternate function: ciò è fondamentale per definire che il pin venga utilizzato dal timer non in modalità digitale o analogica. All’interno del datasheet del microcontrollore è possibile verificare quali pin siano collegati ad i canali utilizzati dai timer.
+
+Di seguito è mostrato il codice relativo alla configurazione del pin PA8 del TIM1, in modo che possa essere utilizzato dal timer per generare il segnale di sincronizzazione H-Sync.
+
+ // ENABLE GPIO CHANNEL'S CLOCK
+ __HAL_RCC_GPIOA_CLK_ENABLE();
+ //GPIO
+ GPIO_InitStruct.Pin = GPIO_PIN_1;
+ GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+ GPIO_InitStruct.Pull = GPIO_PULLUP;
+ GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+ GPIO_InitStruct.Alternate = GPIO_AF1_TIM2;
+ HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+ // IL PIN8 è RELATIVO AL TIMER1, PIN1 RELATIVO AL TIMER 2
+ GPIO_InitStruct.Pin = GPIO_PIN_8;
+ GPIO_InitStruct.Alternate = GPIO_AF6_TIM1;
+ HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+Inizialmente è stato abilitato il clock sul bus del GPIOA, selezionato il pin PA8 ed impostato in modalità alternate function. È stata poi attivata la velocità massima per quello specifico pin, per arrivare fino a 50Mhz. Infine, è stata definita la specifica alternate function per il pin, nel nostro caso il TIM1 che si trova su “alternate function 6”. Nell’ultima linea la chiamata della funzione HAL_GPIO_Init permette di applicare le configurazioni impostate all’interno della struttura.
+
+===Considerazioni sulla Memoria===
+
+Come già accennato precedentemente, la memoria a disposizione sulla nostra scheda è davvero esigua. In particolare, la dimensione della SRAM, che è di 48 KByte, ha rappresentato una limitazione per il nostro progetto. Infatti, per gestire l’interfacciamento con la libreria e per gestire l’invio dei dati al monitor, è necessario mantenere in memoria RAM una matrice contenente tutti i dati dei colori per ogni pixel del monitor. Anche scegliendo di utilizzare una risoluzione di 800x600 con un solo bit per pixel, ossia mostrando solo due colori, tale matrice risulta essere di dimensioni pari a 800*600/8 Byte = 60000 Byte = 58.59 KByte, dunque troppo grande per la nostra scheda.
+Per questo, seguendo quanto fatto in [1], abbiamo scelto di inviare due volte lo stesso pixel in ogni riga e tre volte la stessa riga. 
+Si è scelta quindi una implementazione dello standard VGA con risoluzione pari a 800x600 ma, con questo procedimento, la risoluzione diviene a tutti gli effetti pari a 400x200.
+La scelta è ricaduta su questa configurazione per due motivi principalmente:
+* In primis, avere un pixel clock pari a 36 MHz, che è un sottomultiplo della frequenza di clock della nostra scheda, permette di implementare in maniera semplice l’invio di due pixel consecutivi come vedremo nello specifico quando discuteremo dell’SPI
+* In secundis, scegliendo una risoluzione con rapporto di 4:3, a seguito del ridimensionamento effettuato, si giunge ad un rapporto di 2:1, che si avvicina abbastanza al rapporto di 16:9. Quindi, impostando il monitor in modalità fullscreen, l’immagine non risulta essere troppo distorta.
+
+===Invio dei segnali video===
+
+Ora non resta che decidere come mandare i segnali analogici relativi ai singoli colori.
+Abbiamo valutato diverse possibilità.
+
+La prima idea è stata quella di utilizzare il DAC presente all’interno del microcontrollore ma, consultando il datasheet, ci siamo immediatamente resi conto che la massima velocità di conversione specificata, ossia 1 MS/s (mega sample al secondo), non ci avrebbe permesso di variare i pixel abbastanza velocemente. Infatti, il Pixel Clock più basso specificato dallo standard è di 25.175 MHz. Abbiamo anche provato a mandare al monitor dei segnali di sincronizzazione arbitrari tali da avere un pixel clock di 1 MHz, purtroppo però una sincronizzazione di questo tipo non viene riconosciuta, non essendo uno standard accettabile dal monitor.
+
+Un’altra opzione possibile sarebbe stata quella di utilizzare un DAC esterno costruito con delle semplici resistenze. Questo tipo di soluzione avrebbe permesso di avere diverse sfumature per un unico colore. Il problema di questo approccio però è dato dal fatto di dover pilotare con una frequenza abbastanza elevata i pin di ingresso del DAC.
+In [5] viene esposto un metodo alternativo per poter pilotare i PIN del GPIO a frequenze molto elevate, che prevede l’utilizzo del DMA per trasferire i dati nel registro GPIO_ODR. In particolare, viene impostato il DMA in modalità memory to memory così da non aver bisogno di una richiesta da una periferica per iniziare il trasferimento di dati. Con questo metodo viene raggiunta una velocità di trasferimento pari ad ¼ della frequenza di clock, che nel caso della STM32F407 utilizzata in [5] era abbastanza elevata per permettere di raggiungere un pixel clock standard. 
+Nel nostro caso la frequenza risultante sarebbe pari a 18 MHz. Con queste frequenze sarebbe stato possibile inviare due pixel uguali alla volta, soluzione che abbiamo comunque adottato anche nel progetto finale. 
+Il problema di questa tecnica è che il DMA avrebbe dovuto lavorare continuamente occupando durante tutto il tempo di invio la matrice del bus di sistema. Per questo motivo, potrebbero nascere dei conflitti per l’accesso al bus che potrebbero causare dei ritardi nell’invio dei pixel.
+
+Dopo aver considerato le varie opzioni, la nostra scelta è infine ricaduta sulla Serial Peripheral Interface o SPI, periferica presente sulla nostra scheda capace di inviare segnali a queste frequenze. Questo tipo di periferica comporta lo svantaggio di poter mostrare immagini con un’unica sfumatura di colore, in quanto il valore di uscita del PIN è di tipo digitale, dunque assume valore pari a 0 V o a 3 V.
+
+Si ricorda però che il protocollo VGA richiede in ingresso sui pin dei colori una tensione massima di 1 V. Abbiamo dunque realizzato un partitore di tensione per abbassare la tensione da 3 V a 1 V.
+
+Ora che abbiamo deciso con che periferica inviare i segnali video, non ci resta altro che descrivere come tempificare tali segnali e come inviare all’SPI i dati da trasmettere al monitor.
+
+Come abbiamo visto, stando allo standard VGA i segnali video vanno inviati dopo la regione di Back Porch: dobbiamo quindi fare in modo che l’invio dei segnali tramite la SPI inizi subito dopo questa finestra.
+Per farlo possiamo servirci nuovamente dei timer TIM1 e TIM2. Ricordiamo infatti che con la modalità output compare è anche possibile segnalare il trascorrere di un certo periodo di tempo differente da quello indicato nell’ARR. Viene infatti generata un’interruzione non appena il contenuto del Counter Register e di un CCR combaciano. Possiamo dunque fare in modo che al termine della regione di Back Porch all’interno dell’interruzione venga avviato il trasferimento dei dati.
+
+Per quanto riguarda il trasferimento dei dati all’SPI possiamo servirci del DMA, che permette il loro spostamento senza l’intervento della CPU.  Nel nostro caso è stato utilizzato il canale 3 del DMA1, che ha la possibilità di essere collegato con la periferica SPI1, come descritto dal Datasheet. 
+
+Il DMA1 è stato impostato in modalità memoria→periferica per poter inviare i dati dal DMA all’ SPI.
+In questa modalità il DMA inizia il trasferimento non appena riceve una richiesta dalla periferica. Nello specifico, non appena il flag TXE presente nello SR viene alzato (il che indica che il Transmit buffer risulta vuoto), viene inviata una richiesta al DMA.
+Dunque, non appena il DMA viene abilitato, esso inizia a trasferire i dati della matrice dell’immagine all’SPI che, a sua volta, inizia ad inviare i bit sul pin da noi scelto durante la configurazione, ossia PB5.
+Il DMA viene configurato in maniera tale da inviare un’intera riga ad ogni sua attivazione.
+Per aggiornare gli indirizzi da cui prelevare i dati e per disabilitare il DMA, abbiamo abilitato l’interruzione del DMA che si alza al termine di un invio.
+Come abbiamo anticipato, invece, la tempificazione dell’invio viene gestita attraverso il meccanismo delle interruzioni dei timer.
+Inizialmente avevamo gestito le interruzioni utilizzando le funzionalità offerte dalle HAL, andando ad usare il meccanismo delle callback che vengono richiamate dalle funzioni HAL_x_IRQHandler proprio negli handler delle interruzioni. Ci siamo però resi conto che queste funzioni introducono un notevole ritardo e non consentono il corretto funzionamento dell’applicazione.
+Infatti, l’invio tramite SPI avviene con un ritardo troppo elevato che fa sovrapporre l’invio dei pixel alla regione di blanking distorcendo l’intero frame.
+Per risolvere questo problema, abbiamo dunque incorporato il codice di gestione direttamente all’interno degli handler andando a gestire manualmente anche l’abbassamento dei bit delle interruzioni.
+
+Vediamo dunque come funziona la parte di codice che gestisce l’invio dei pixel.
+
+ /* Interruzioni DMA1 Canale 3 */
+ 
+ void DMA1_Channel3_IRQHandler(void){
+ 		
+ 	/* Abbassiamo bit dell'interruzizione e disabilitiamo il DMA
+ 	successivamente inseriamo il numero totale di byte da trasferire */
+ 		
+ 	DMA1->IFCR |= DMA_IFCR_CTCIF3; // Clear Transfer Complete Interrupt Flag del canale 3
+ 	DMA1_Channel3->CCR = 0x92;
+ 
+ 	DMA1_Channel3->CNDTR = VTOTAL; // Indica il numero di trasferimenti da effettuare, ovvero il numero di byte contenuti nella riga
+ 	vdraw++;
+ 		
+ 	if (vdraw == 3)			// stampiamo 3 volte la stessa riga
+ 	{
+ 		vdraw = 0;
+ 		vline++;			// incremento numero di linee inviate
+ 		/* Se il numero di righe inviate è pari al totale delle righe del frame, allora abbiamo inviato un intero frame */
+ 	
+ 		if (vline == VID_VSIZE)
+ 		{
+ 			vdraw = vline = vflag = 0;
+ 			DMA1_Channel3->CMAR = (uint32_t) &_aPlain_0[0]; // Matrice contenente i dati dei pixel -> si ricomincia dalla locazione iniziale (0) del frame buffer
+ 		} else {
+ 			DMA1_Channel3->CMAR += VTOTAL;
+ 		}
+ 	}
+ }
+ 
+ /* Interruzioni TIM1 e TIM2 */
+ 
+ void TIMx_IRQHandler(void){
+  // Questa interruzione viene richiamata al termine della back porch orizzontale
+ if(vflag){	 
+ 	DMA1_Channel3->CCR |= 0x93; // Se non ci si trova nella regione di blanking verticale -> viene abilitato il DMA
+ }
+ 	
+ 	TIM1->SR &= ~TIM_SR_CC2IF; // abbassa flag interruzione
+ }
+ 
+ void TIMy_IRQHandler(void)
+ {
+ 	// Questa interruzione si attiva al termine della back porch verticale
+ 	vflag= 1; // indica il termine della regione di blanking
+ 	TIM2->SR &= ~TIM_SR_CC3IF; // abbassa flag interruzione
+ 
+ }
+
+All’interno dell’interruzione del DMA, che viene richiamata al termine di ogni invio, dopo aver abbassato il bit dell’interruzione ed aver disabilitato il DMA, andiamo ad inserire all’interno del number of data register (DMA_CNDTRx) del canale 3 il numero totale di byte da trasferire (numero di byte in una riga). Dopodiché, poiché inviamo 3 volte la stessa riga, si incrementa la variabile “vdraw”. Se essa è a 3 la si azzera e si incrementa il numero di righe inviate “vline”. Se il numero di righe inviate è pari al totale delle righe del frame significa che è stato inviato un intero frame, quindi vanno azzerate le variabili vdraw, vline e vflag (un flag che abbassiamo quando ci troviamo nella regione verticale di blanking) e nel memory address register, o CMAR, del canale 3 del DMA va inserito l’indirizzo del primo elemento del frame buffer.
+In caso contrario, l’indirizzo presente all’interno del CMAR va semplicemente incrementato di un valore pari al numero di bytes inviati in una riga.
+All’interno dell’interruzione del TIM1, che viene richiamata al termine della back porch orizzontale, viene abilitato il DMA solo se non ci si trova nella regione di blanking verticale, ossia se vflag è pari a 1.
+Infine, nell’interruzione del TIM2, che si attiva al termine della back porch verticale, viene settato vflag ad 1 per indicare il termine della regione di blanking.
+
+Riportiamo di seguito alcuni dei parametri impostati durante la configurazione del DMA e dell’SPI.
+
+Per poter abilitare il collegamento della periferica SPI al DMA è stato necessario impostare:
+il registro CPAR del canale 3 del DMA1 con l’indirizzo della periferica SPI1;
+il registro CMAR per definire l’indirizzo di memoria da cui partire per inviare il blocco di dati alla periferica.
+
+Per abilitare l’invio del blocco dati, che deve avvenire dopo il tempo di Back porch del TIM1, abbiamo abilitato l’invio del DMA1 all’interno della Interrupt Service Routine (ISR) del TIM1. L’abilitazione avviene settando il registro CCR con il bit enable alto e caricando il registro CNDTR, in cui viene specificato il numero di trasferimenti da effettuare, che ad ogni invio viene decrementato. 
+
+Per quanto riguarda la periferica SPI, prima di collegarla al DMA1 come appena accennato, si è reso necessario configurarla per il nostro scopo. La periferica SPI è stata utilizzata in modalità MOSI (Master Output Slave Input) in modo da poter definire il nostro microcontrollore come Master che trasmette allo Slave (Monitor). Per la configurazione del segnale video è stato impostato un numero di bit pari ad 8 da inviare serialmente ad ogni trasmissione, mentre per la frequenza di invio è stata impostata una frequenza pari ad 1/4 della frequenza di clock: 1/2 ci permetterebbe di raggiungere una frequenza di invio pari a 36MHz (uguale al pixel clock scelto), dovendo però inviare 2 pixel uguali alla volta si è scelta una frequenza di 1/4. Si è scelto di impostare il PIN PB5 in modalità alternate function in quanto il DataSheet riporta che tale PIN può essere abilitato come pin MOSI dell’SPI1.
+
+Di seguito sono mostrate alcune porzioni di codice relative alla configurazione ed inizializzazione dell’SPI:
+
+ void SPIConfiguration(){
+  
+  // Inizializzazione della struttura relativa alla configurazione dell'SPI
+  
+  SpiHandle.Instance = SPI1; 
+  SpiHandle.Init.Direction = SPI_DIRECTION_1LINE; // Selezione della modalità HALF-DUPLEX. Considerando che il bit RXONLY non viene modificato, sarà sempre il master ad inviare
+  SpiHandle.Init.Mode = SPI_MODE_MASTER; // Selezione della modalità MASTER 
+  SpiHandle.Init.DataSize = SPI_DATASIZE_8BIT; 
+  SpiHandle.Init.CLKPolarity = SPI_POLARITY_LOW; //  Imposta CPOL a 0. Il clock, nel suo stato di riposo, si porta a livello logico basso
+  SpiHandle.Init.CLKPhase = SPI_PHASE_2EDGE;  //Imposta CPHA ad 1, campionando sul fronte di discesa del clock (poichè CPOL = 0)
+  SpiHandle.Init.NSS = SPI_NSS_SOFT; // Con questa configurazione, il segnale NSS è pilotato internamente. Bisogna tener presente che l'SPI è configurato in modalità Master.
+  SpiHandle.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_4; // Divide la frequenza di 1/4, passando da 72MHz a 18MHz. Inviando due pixel uguali alla volta, è come
+                                                               // se si avesse in realtà una frequenza di 36MHz, come indicato dallo standard adottato.
+  SpiHandle.Init.FirstBit = SPI_FIRSTBIT_MSB; // Il primo bit trasmesso è il MSB
+  SpiHandle.Init.CRCPolynomial = 7; // Valore di reset, poichè il CRC non è abilitato
+  SpiHandle.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE; // Calcolo CRC disabilitato
+ 
+  HAL_SPI_Init(&SpiHandle);
+  
+  SPI1->CR2 |= 3; // Settando questo bit si fa in modo che quando il bit TXE dello SR è alto il DMA generi una richiesta alla periferica
+  
+  // Avvia la trasmissione con il DMA
+  
+  HAL_SPI_Transmit_DMA(&SpiHandle,(uint8_t *)&_aPlain_0[0], VTOTAL); 
+  
+  DMA1_Channel3->CCR &= ~1;
+  
+ }
+
+
+L’SPI opera da Master, i dati hanno una dimensione di 8 bit, la polarità indicata è bassa. Il baud prescaler è impostato a 4 ed è questo che ci permette di raggiungere la frequenza precedentemente specificata.
+
+ void HAL_SPI_MspInit(SPI_HandleTypeDef *hspi){
+ 	__HAL_RCC_GPIOB_CLK_ENABLE();
+ 	__HAL_RCC_SPI1_CLK_ENABLE();
+ 	__HAL_RCC_DMA1_CLK_ENABLE();
+ 	
+ 	GPIO_InitTypeDef GPIO_InitStruct;
+ 	
+ 	GPIO_InitStruct.Pin = GPIO_PIN_5;
+ 	GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+ 	GPIO_InitStruct.Pull = GPIO_PULLDOWN;
+ 	GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+ 	GPIO_InitStruct.Alternate = GPIO_AF5_SPI1;
+ 
+ 	HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+ 	
+ 	hdma_tx.Instance = DMA1_Channel3;
+ 	hdma_tx.Init.Direction = DMA_MEMORY_TO_PERIPH;
+ 	hdma_tx.Init.PeriphInc = DMA_PINC_DISABLE;
+ 	hdma_tx.Init.MemInc = DMA_MINC_ENABLE;
+ 	hdma_tx.Init.PeriphDataAlignment = DMA_PDATAALIGN_BYTE;
+ 	hdma_tx.Init.MemDataAlignment = DMA_MDATAALIGN_BYTE;
+ 	hdma_tx.Init.Mode = DMA_NORMAL;
+ 	hdma_tx.Init.Priority = DMA_PRIORITY_HIGH;
+ 	
+ 	HAL_DMA_Init(&hdma_tx);
+
+Per l’inizializzazione dell’SPI, dopo aver abilitato GPIOB, SPI1 e DMA1 sul registro RCC (Reset and Clock Control), attraverso una struttura GPIO_InitStruct si configura il pin PB5 in modalità alternate function 5 ed in modalità pulldown. Successivamente alla GPIO_Init, si passa all’inizializzazione del DMA1, in particolare del Channel 3. Viene impostato in modalità Memory to Peripheral, specificando inoltre un singolo byte come data width sia per la memoria sia per la periferica.
+
+===Collegamento STM32F3 e Monitor===
+
+[[File:Gruppo13_adattatoreVga.jpg|400px|thumb|right|Adattatore VGA]]
+
+[[File:Gruppo13_partitore.png|600px|thumb|right|Partitore di tensione]]
+
+[[File:Gruppo13_collegamenti.jpg|600px|thumb|right|Collegamenti realizzati]]
+
+Per la realizzazione dei collegamenti tra il microcontrollore ed il connettore DB15 per l’interfacciamento VGA con il monitor, sono stati utilizzati svariati materiali: 
+* Cavi “dupont” per il collegamento dei singoli pin della scheda all’adattatore VGA ed al partitore di tensione, oltre che tra il partitore stesso e l’adattatore VGA.
+* Partitore di tensione realizzato utilizzando tre resistori, rispettivamente di 120 Ohm, 220 Ohm, 68 Ohm ed un condensatore di 45 pF. Tutti i componenti del partitore sono poi stati saldati su una PCB realizzata ad hoc per lo scopo.
+* Adattatore VGA: per questo componente, così come per il partitore, abbiamo realizzato un PCB ad hoc su cui è stato saldato un connettore DB15 ed una serie di pin, in modo da utilizzare i semplici cavi “dupont” da poter collegare al partitore ed al microcontrollore. 
+
+Per la scelta dei resistori del partitore di tensione è stata utilizzata la formula nella figura sottostante, producendo così in uscita una tensione pari a 0,9V, che è un valore perfettamente ammesso visto che lo standard accetta valori fino a 1v per i segnali analogici. La scelta dell’utilizzo di due resistori da 220 Ohm e da 68 Ohm posti in serie è stata fatta per pura mancanza di reperibilità di un resistore dal giusto valore. 
+
+è stato quindi effettuato un collegamento diretto tra il microcontrollore e l’adattatore VGA per i segnali di sincronizzazione. Per i segnali analogici invece sono stati realizzati due collegamenti, il primo tra il microcontrollore ed il partitore di tensione, ed il secondo tra il partitore e l’adattatore VGA. Di seguito sono elencati i terminali della scheda utilizzati
+
+SCHEDA STM32F3:
+* Segnali di Sincronizzazione: PA1 (V-Sync), PA8 (H-Sync).
+* Segnale Video Analogico: PB5 (Colore).
+* Ground.
+
+L’utilizzo dei pin PA1, PA8 e PB5 è stato condizionato dall’utilizzo delle specifiche periferiche necessarie al progetto. Questo perchè volendo generare segnali attraverso il canale 1 del Timer 1, è stato necessario individuare il pin sul Datasheet e una volta individuato il pin, è stato sufficiente impostarlo in modalità alternate function per far generare il segnale dal Timer sullo specifico pin. Per questo il canale 1 del timer 1 è collegato al pin PA8, mentre il canale 2 del Timer 2 collegato al pin PA1, mentre l’ SPI1 è collegato al pin PB5.
+
+===Librerie STemWin===
+
+Per l’elaborazione e la generazione delle immagini da mostrare sul display ci siamo serviti della libreria STemWin inclusa all’interno dello strato Middleware del package STM32Cube.
+
+La libreria STemWin permette la creazione di interfacce grafiche in maniera efficiente: consente infatti anche a microcontrollori con risorse limitate di gestire delle interfacce grafiche di qualità, in maniera indipendente dal display controller utilizzato. Il display controller è il dispositivo che gestisce la generazione del segnale video.
+
+È compatibile con ambienti single o multitask, con SO proprietari o con RTOS.
+Tra le funzionalità offerte della libreria ci sono:
+* Supporto di Bitmaps con diversi numeri di colori;
+* Disegno di punti, linee, poligoni, cerchi e forme;
+* Inserimento di testi con diversi font già inclusi nella libreria;
+* Possibilità di mostrare variabili e stringhe
+* Funzioni di Window Management a basso utilizzo di RAM
+* Inserimento di widgets
+* Creazione di animazioni
+
+Prima di poter utilizzare la libreria STemWin è necessario andare a configurare il software.
+Per fare ciò è necessario andare a modificare i file di configurazione GUIConf.c e LCDConf.c.
+
+In particolare vanno configurati:
+* l’area di memoria usata da STemWin
+* il display driver da usare per le operazioni di disegno
+* le procedure di conversione dei colori da utilizzare
+* l’inizializzazione del display controller
+* l’accelerazione hardware
+* hardware jpeg decoding
+
+La configurazione si divide sostanzialmente in due parti: la configurazione della GUI e la configurazione dell’LCD. Nella prima vengono configurate le funzionalità disponibili, i colori e i font di default e la memoria allocata per la GUI. La seconda configurazione dipende di più dall’hardware a disposizione: vanno impostate le dimensioni fisiche del display, il display driver e le procedure di conversione dei colori da utilizzare. La libreria STemWin mette infatti a disposizione un insieme di display driver che permettono l’interfacciamento con diversi tipi di display controller.
+
+Tutte le funzioni di configurazione presenti all’interno dei file GUIConf.c e LCDConf.c vengono richiamate all’interno del processo di inizializzazione della libreria, dunque è sufficiente richiamare la funzione GUI_Init().
+Le funzioni da richiamare sono 3:
+* GUI_X_Config(): viene richiamata per prima, così da assegnare memoria a STemWin
+* LCD_X_Config(): si occupa di creare un display driver, di selezionare le procedure di conversione dei colori e di impostare le dimensioni del display utilizzato
+* LCD_X_DisplayDriver(): viene chiamata direttamente dal display driver e serve a mettere in funzione il display controller.
+Nel caso si debbano utilizzare delle funzioni che richiedono delle funzioni di gestione del timing, è necessario andare a modificare un ulteriore file, GUI_X.c.
+
+Andiamo dunque a vedere come andare a configurare e utilizzare queste librerie nel nostro progetto.
+
+Partiamo dunque dalla configurazione. Per prima cosa si è dovuto scegliere quale display driver fosse adatto al nostro progetto.
+
+Uno di questi driver, GUIDRV_BitPlains, risulta essere il più indicato per la nostra applicazione. Difatti nel nostro caso non ci siamo serviti di alcun controller per la trasmissione verso il monitor e questo driver, che è stato sviluppato proprio per sistemi di questo tipo (senza controller), gestisce direttamente ogni color bit in una matrice separata. Il driver dunque non fa altro che andare a modificare il contenuto di tali matrici in seguito alle funzioni grafiche utilizzate ed è compito dell’applicazione inviare le informazioni contenute all’interno delle matrici al display. Tali matrici non vengono allocate dal driver ma vanno allocate dall’applicazione, il numero massimo di matrici supportare da questo driver è 8, permettendo quindi massimo 8 colori.
+
+È possibile calcolare la quantità di RAM richiesta dal driver come:
+
+Size = BitsPerPixel * (LCD_XSIZE + 7) / 8 * LCD_YSIZE
+
+Vediamo dunque come configurare tale driver nel file LCDConf.c.
+
+ /*********************************************************************
+ *
+ *       LCD_X_Config
+ *
+ * Function description:
+ *   Called during the initialization process in order to set up the
+ *   display driver configuration.
+ *
+ */
+ void LCD_X_Config(void)
+ {
+  GUI_DEVICE *pDevice;
+  CONFIG_BITPLAINS *pConfig;
+  //pConfig->Mirror=1;
+  //
+  // Set display driver and color conversion
+  //
+  pDevice = GUI_DEVICE_CreateAndLink(GUIDRV_BITPLAINS, GUICC_1, 0, 0);
+    
+  GUIDRV_BitPlains_Config(pDevice, pConfig);
+  //
+  // Display driver configuration, required for Lin-driver
+  //
+   if (LCD_GetSwapXY())
+  {
+    LCD_SetSizeEx (0, YSIZE_PHYS, XSIZE_PHYS);
+    LCD_SetVSizeEx(0, YSIZE_PHYS, XSIZE_PHYS);
+  }
+  else
+  {
+    LCD_SetSizeEx (0, XSIZE_PHYS, YSIZE_PHYS);
+    LCD_SetVSizeEx(0, XSIZE_PHYS, YSIZE_PHYS);
+  }
+  //
+  // Initialize VRAM access off driver
+  //
+  LCD_SetVRAMAddrEx(0, (void *)&_VRAM_Desc);
+ }
+ 
+ /*********************************************************************
+ *
+ *       LCD_X_DisplayDriver
+ *
+ * Function description:
+ *   This function is called by the display driver for several purposes.
+ *   To support the according task the routine needs to be adapted to
+ *   the display controller. Please note that the commands marked with
+ *   'optional' are not cogently required and should only be adapted if
+ *   the display controller supports these features.
+ *
+ * Parameter:
+ *   LayerIndex - Index of layer to be configured
+ *   Cmd        - Please refer to the details in the switch statement below
+ *   pData      - Pointer to a LCD_X_DATA structure
+ *
+ * Return Value:
+ *   < -1 - Error
+ *     -1 - Command not handled
+ *      0 - Ok
+ */
+ int LCD_X_DisplayDriver(unsigned LayerIndex, unsigned Cmd, void *pData)
+ {
+  int r;
+  (void) LayerIndex;
+  (void) pData;
+ 
+  switch (Cmd)
+  {
+    case LCD_X_INITCONTROLLER:
+    {
+      return 0;
+    }
+    default:
+      r = -1;
+  }
+  return r;
+ }
+
+Bisogna:
+
+* Andare a definire le dimensioni fisiche del display: nel nostro caso 416x200
+* Definire i puntatori alle matrici dei color bit: nel nostro caso, come già descritto, abbiamo scelto di utilizzare un solo colore, quindi è sufficiente un unico vettore
+* Definire la struttura da passare al driver che contiene l’insieme dei puntatori ai vettori dei bitplain
+* Nella funzione LCD_X_Config() settare il driver e la color conversion: nel nostro caso GUIDRV_BITPLAINS e GUICC_1
+* Settare le dimensioni del display
+* Settare l’indirizzo della video RAM, ossia l’indirizzo della struttura contenente i puntatori ai bitplain.
+
+==Applicazione di Demo==
+
+Per mostrare alcune delle funzionalità fornite dalle librerie STemWin è stata realizzata una applicazione di Demo. Le funzionalità mostrate nell’applicazione sono pensate per costruire una GUI (Graphical User Interface), cioè una interfaccia grafica. Utilizzando un semplice meccanismo basato sulla pressione del tasto utente, è possibile scorrere una serie di funzionalità.
+In primo luogo sono mostrati i nomi dei partecipanti la funzione GUI_DispStringAt, che permette di mostrare una stringa ad una determinata posizione. 
+In seguito è stata realizzata una rudimentale animazione utilizzando le HAL_Delay e la funzione GUI_DrawBitmap che permette di mostrare una immagine bitmap. Le immagini mostrate sono state generate tramite il bitmap converter fornito da ST per emWin e sono conservate ognuna all’interno di un apposito file. Per l’accesso a tali immagini sono utilizzate delle variabili extern.
+Allo stesso tempo è mostrato su schermo un QR Code, creato con GUI_QR_Create, all’interno di un rettangolo ottenuto con GUI_FillRect.
+Successivamente è mostrato un timer con Minuti, Secondi e Millisecondi utilizzando la funzione GUI_DispDecAt che permette di mostrare un valore decimale su schermo. Il timer può essere interrotto con un click del pulsante; con un ulteriore pressione il loop ricomincia da capo.
+
+[[File:Gruppo13_demo.png|800px|thumb|center|Applicazione di demo in funzione.]]
+
+==Riferimenti==
+
+* [1] https://www.artekit.eu/vga-output-using-a-36-pin-stm32/
+* [2] https://lateblt.tripod.com/bit74.txt
+* [3] https://www.seanet.com/~karllunt/S4DVGA.html
+* [4] http://tinyvga.com/vga-timing/800x600@56Hz
+* [5] http://cliffle.com/blog/pushing-pixels/
+* [6] http://cliffle.com/blog/glitch-in-the-matrix/
