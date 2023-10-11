@@ -169,7 +169,7 @@ Per impostare la modalità Slave del TIM2 si procede in maniera analoga, ma ovvi
  sSlaveConfig.InputTrigger = TIM_TS_ITR0;
  HAL_TIM_SlaveConfigSynchro(&TimHandle2, &sSlaveConfig);
 
-[[https://github.com/lucavivenzo/VGA-STM32F3-Discovery/blob/main/img/Gruppo13_tabellaAF.PNG|400px|thumb|right|Sezione della tabella Alternate Function per il porto A]]
+[[https://github.com/lucavivenzo/VGA-STM32F3-Discovery/blob/main/img/Gruppo13_tabellaAF.png|400px|thumb|right|Sezione della tabella Alternate Function per il porto A]]
 
 Va inoltre ricordato che, prima della configurazione dei timer, è necessario configurare i pin di uscita degli stessi con la modalità alternate function: ciò è fondamentale per definire che il pin venga utilizzato dal timer non in modalità digitale o analogica. All’interno del datasheet del microcontrollore è possibile verificare quali pin siano collegati ad i canali utilizzati dai timer.
 
