@@ -15,7 +15,6 @@ Per l’analisi del problema si è partiti da una valutazione di diversi fattori
 Una volta chiarito come collegare la scheda al monitor, ci siamo soffermati su come generare i segnali necessari per la trasmissione VGA. Dall’analisi iniziale del problema non è stato immediatamente chiaro quale tra i dispositivi disponibili sulla scheda STM32F3-Discovery avrebbe fatto al caso nostro per permettere la comunicazione con un monitor.
 Una delle limitazioni più stringenti durante lo sviluppo della nostra applicazione è dovuta alle risorse a nostra disposizione sulla scheda STM32F3-Discovery.
 Vedremo infatti come i limiti dati dalla frequenza di clock e dalla quantità di memoria disponibile hanno condizionato lo sviluppo della nostra applicazione.
-![Gruppo13_diagrammaTimer](https://github.com/lucavivenzo/VGA-STM32F3-Discovery/assets/84680310/efa25e6c-2081-439d-b83b-b9d0ddd2571e)
 
 Essendo le risorse limitate, ci siamo posti il problema dello spazio di memoria RAM e FLASH. La memoria FLASH per la scheda in questione ammonta a 256KByte, sufficienti per la maggior parte delle applicazioni sviluppabili per Cortex-M e nell’ambito dei sistemi embedded, ma rappresenta comunque un limite ad un progetto di maggiori dimensioni per la conservazione di codice e dati. Dall’altro lato la RAM a nostra disposizione è pari a 48KByte di SRAM, (static ram): era chiaro fin dalle prime considerazioni che sarebbe stata una delle limitazioni più importanti per il nostro progetto, dovendo gestire l’invio di dati verso un monitor esterno.
 
@@ -27,10 +26,10 @@ Infine, ci siamo concentrati sull’analisi delle librerie STemWin per valutare 
 
 Lo standard VGA (Video Graphics Array) è stato introdotto dalla IBM come standard di visualizzazione video, diffusissimo negli anni 90 ed ancora oggi utilizzato nell’industria dei PC. Esso è caratterizzato da un interfacciamento attraverso il connettore DB15 e da una risoluzione di 640x480 pixel (ampliata successivamente).
 
-[[File:https://github.com/lucavivenzo/VGA-STM32F3-Discovery/blob/main/img/Gruppo13_VGATiming.png|550px|thumb|right|Timing dei segnali dello standard VGA]]
-[[File:Gruppo13_vgaRegions.png|250px|thumb|right|Regioni di una schermata VGA]]
-[[File:Gruppo13_standardvga.jpg|400px|thumb|right]]
-[[File:Gruppo13_vgaDb15.jpg|170px|thumb|right|Pinout del connettore DB15 maschio]]
+[[https://github.com/lucavivenzo/VGA-STM32F3-Discovery/blob/main/img/Gruppo13_VGATiming.png|550px|thumb|right|Timing dei segnali dello standard VGA]]
+[[https://github.com/lucavivenzo/VGA-STM32F3-Discovery/blob/main/img/Gruppo13_vgaRegions.png|250px|thumb|right|Regioni di una schermata VGA]]
+[[https://github.com/lucavivenzo/VGA-STM32F3-Discovery/blob/main/img/Gruppo13_standardvga.jpg|400px|thumb|right]]
+[[https://github.com/lucavivenzo/VGA-STM32F3-Discovery/blob/main/img/Gruppo13_vgaDb15.jpg|170px|thumb|right|Pinout del connettore DB15 maschio]]
 
 Come qualsiasi formato video, il video VGA è un flusso di fotogrammi: ogni fotogramma è costituito da una serie di linee orizzontali e ogni linea è costituita da una serie di pixel. Le linee in ogni frame vengono trasmesse in ordine dall'alto verso il basso e i pixel in ogni riga vengono trasmessi da sinistra a destra. Lo standard prevede dei segnali di sincronizzazione orizzontale e verticale che vengono utilizzati per definire le estremità di ogni linea e frame.
 
@@ -67,8 +66,8 @@ In particolare, è possibile inserire all’interno dei registri CCR (capture/co
 
 La durata del segnale di sincronizzazione e l’intervallo tra un segnale ed un altro variano a seconda della configurazione che si è scelta per i tempi. In [4] sono riportate le specifiche scelte nel nostro progetto: SVGA 800x600 a 56 Hz con pixel clock pari a 36 MHz, le cui specifiche sono riportate nell’immagine; come vedremo più avanti, la scelta di questi valori e in particolare la scelta del Pixel clock pari a 36 MHz, semplificherà l’invio di pixel tramite SPI.
 
-[[File:Gruppo13_specificheTimingVga.jpg|800px|thumb|center|Specifiche timing VGA per la configurazione scelta]]
-[[File:Gruppo13_diagrammaTimer.jpg|400px|thumb|center|Diagramma timer]]
+[[https://github.com/lucavivenzo/VGA-STM32F3-Discovery/blob/main/img/Gruppo13_specificheTimingVgaa.jpg|800px|thumb|center|Specifiche timing VGA per la configurazione scelta]]
+[[https://github.com/lucavivenzo/VGA-STM32F3-Discovery/blob/main/img/Gruppo13_diagrammaTimer.jpg|400px|thumb|center|Diagramma timer]]
 
 Dovendo generare due segnali, ci serviamo di due timer separati, TIM1 e TIM2. Essi vengono posti in configurazione master-slave; in questo modo è possibile sincronizzare l’andamento dei due timer: il timer slave non fa altro che contare il numero di righe inviate.
 
@@ -170,7 +169,7 @@ Per impostare la modalità Slave del TIM2 si procede in maniera analoga, ma ovvi
  sSlaveConfig.InputTrigger = TIM_TS_ITR0;
  HAL_TIM_SlaveConfigSynchro(&TimHandle2, &sSlaveConfig);
 
-[[File:Gruppo13_tabellaAF.PNG|400px|thumb|right|Sezione della tabella Alternate Function per il porto A]]
+[[https://github.com/lucavivenzo/VGA-STM32F3-Discovery/blob/main/img/Gruppo13_tabellaAF.PNG|400px|thumb|right|Sezione della tabella Alternate Function per il porto A]]
 
 Va inoltre ricordato che, prima della configurazione dei timer, è necessario configurare i pin di uscita degli stessi con la modalità alternate function: ciò è fondamentale per definire che il pin venga utilizzato dal timer non in modalità digitale o analogica. All’interno del datasheet del microcontrollore è possibile verificare quali pin siano collegati ad i canali utilizzati dai timer.
 
@@ -363,11 +362,11 @@ Per l’inizializzazione dell’SPI, dopo aver abilitato GPIOB, SPI1 e DMA1 sul 
 
 ===Collegamento STM32F3 e Monitor===
 
-[[File:Gruppo13_adattatoreVga.jpg|400px|thumb|right|Adattatore VGA]]
+[[https://github.com/lucavivenzo/VGA-STM32F3-Discovery/blob/main/img/Gruppo13_adattatoreVga.jpg|400px|thumb|right|Adattatore VGA]]
 
-[[File:Gruppo13_partitore.png|600px|thumb|right|Partitore di tensione]]
+[[https://github.com/lucavivenzo/VGA-STM32F3-Discovery/blob/main/img/Gruppo13_partitore.png|600px|thumb|right|Partitore di tensione]]
 
-[[File:Gruppo13_collegamenti.jpg|600px|thumb|right|Collegamenti realizzati]]
+[[https://github.com/lucavivenzo/VGA-STM32F3-Discovery/blob/main/img/Gruppo13_collegamenti.jpg|600px|thumb|right|Collegamenti realizzati]]
 
 Per la realizzazione dei collegamenti tra il microcontrollore ed il connettore DB15 per l’interfacciamento VGA con il monitor, sono stati utilizzati svariati materiali: 
 * Cavi “dupont” per il collegamento dei singoli pin della scheda all’adattatore VGA ed al partitore di tensione, oltre che tra il partitore stesso e l’adattatore VGA.
@@ -528,7 +527,7 @@ In seguito è stata realizzata una rudimentale animazione utilizzando le HAL_Del
 Allo stesso tempo è mostrato su schermo un QR Code, creato con GUI_QR_Create, all’interno di un rettangolo ottenuto con GUI_FillRect.
 Successivamente è mostrato un timer con Minuti, Secondi e Millisecondi utilizzando la funzione GUI_DispDecAt che permette di mostrare un valore decimale su schermo. Il timer può essere interrotto con un click del pulsante; con un ulteriore pressione il loop ricomincia da capo.
 
-[[File:Gruppo13_demo.png|800px|thumb|center|Applicazione di demo in funzione.]]
+[[https://github.com/lucavivenzo/VGA-STM32F3-Discovery/blob/main/img/Gruppo13_demo.png|800px|thumb|center|Applicazione di demo in funzione.]]
 
 ==Riferimenti==
 
