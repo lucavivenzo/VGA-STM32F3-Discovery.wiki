@@ -15,6 +15,7 @@ Per l’analisi del problema si è partiti da una valutazione di diversi fattori
 Una volta chiarito come collegare la scheda al monitor, ci siamo soffermati su come generare i segnali necessari per la trasmissione VGA. Dall’analisi iniziale del problema non è stato immediatamente chiaro quale tra i dispositivi disponibili sulla scheda STM32F3-Discovery avrebbe fatto al caso nostro per permettere la comunicazione con un monitor.
 Una delle limitazioni più stringenti durante lo sviluppo della nostra applicazione è dovuta alle risorse a nostra disposizione sulla scheda STM32F3-Discovery.
 Vedremo infatti come i limiti dati dalla frequenza di clock e dalla quantità di memoria disponibile hanno condizionato lo sviluppo della nostra applicazione.
+![Gruppo13_diagrammaTimer](https://github.com/lucavivenzo/VGA-STM32F3-Discovery/assets/84680310/efa25e6c-2081-439d-b83b-b9d0ddd2571e)
 
 Essendo le risorse limitate, ci siamo posti il problema dello spazio di memoria RAM e FLASH. La memoria FLASH per la scheda in questione ammonta a 256KByte, sufficienti per la maggior parte delle applicazioni sviluppabili per Cortex-M e nell’ambito dei sistemi embedded, ma rappresenta comunque un limite ad un progetto di maggiori dimensioni per la conservazione di codice e dati. Dall’altro lato la RAM a nostra disposizione è pari a 48KByte di SRAM, (static ram): era chiaro fin dalle prime considerazioni che sarebbe stata una delle limitazioni più importanti per il nostro progetto, dovendo gestire l’invio di dati verso un monitor esterno.
 
